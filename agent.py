@@ -3,12 +3,18 @@ import re
 import sys
 
 import httpx
+import mlflow
+
 from guardrails import check
 from retriever import search
 
 LLM_URL = "http://localhost:8001/v1/chat/completions"
 PREDICT_URL = "http://localhost:8000/predict"
 MODEL = "Qwen/Qwen3-0.6B"
+
+mlflow.set_tracking_uri("http://localhost:5001")
+mlflow.set_experiment("lab6-agent")
+search = mlflow.trace(search, name="retrieval", span_type="RETRIEVER")
 
 SYSTEM = (
     "You are a support assistant for an internet company. Answer in one short sentence. "
@@ -41,6 +47,7 @@ TOOL = {
 }
 
 
+@mlflow.trace(name="llm", span_type="CHAT_MODEL")
 def call_llm(messages, **extra):
     body = {
         "model": MODEL,
@@ -52,9 +59,17 @@ def call_llm(messages, **extra):
     }
     response = httpx.post(LLM_URL, json=body, timeout=300)
     response.raise_for_status()
-    return response.json()["choices"][0]["message"]
+    data = response.json()
+    tokens = {
+        "input_tokens": data["usage"]["prompt_tokens"],
+        "output_tokens": data["usage"]["completion_tokens"],
+        "total_tokens": data["usage"]["total_tokens"],
+    }
+    mlflow.get_current_active_span().set_attribute("mlflow.chat.tokenUsage", tokens)
+    return data["choices"][0]["message"]
 
 
+@mlflow.trace(name="predict_churn", span_type="TOOL")
 def predict_churn(args):
     response = httpx.post(PREDICT_URL, json=args, timeout=30)
     response.raise_for_status()
@@ -86,14 +101,20 @@ def answer_from_documents(question):
     return call_llm(messages)["content"].strip()
 
 
-def ask(question):
-    question, blocked = check(question)
-    if blocked:
-        return f"Request refused: {blocked}"
+@mlflow.trace(name="agent", span_type="AGENT")
+def run_agent(question):
     numbers = re.findall(r"\d+", question)
     if len(numbers) >= 3:  # tenure, fee and support calls: this describes a customer
         return answer_with_tool(question)
     return answer_from_documents(question)
+
+
+def ask(question):
+    question, blocked = check(question)  # before the trace, so it never stores personal data
+    if blocked:
+        return f"Request refused: {blocked}"
+    return run_agent(question)
+
 
 if __name__ == "__main__":
     print(ask(sys.argv[1]))
