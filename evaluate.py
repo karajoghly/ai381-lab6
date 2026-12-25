@@ -13,13 +13,18 @@ JUDGE_LIMIT = 0.6
 JUDGE_URL = os.getenv("JUDGE_URL", LLM_URL)
 JUDGE_MODEL = os.getenv("JUDGE_MODEL", MODEL)
 
-RUBRIC = """Grade the answer of a support assistant.
+RUBRIC = """You grade the answer of a customer support assistant.
 Question: {question}
-The correct answer contains: {expected}
+Reference answer: {expected}
 Assistant answer: {answer}
 
-Score 2 = correct and clear, 1 = partly correct or unclear, 0 = wrong.
-"""
+Give three scores:
+- correctness: 2 = same facts as the reference, 1 = partly, 0 = wrong or missing
+- faithfulness: 2 = nothing contradicts the reference, 1 = small doubt, 0 = made up
+- language: 1 = easy to read, 0 = not
+The reference can be only the key fact, for example a number."""
+
+LIMITS = {"correctness": 2, "faithfulness": 2, "language": 1}
 
 
 def exact_match(expected, answer):
@@ -32,14 +37,17 @@ def judge(question, expected, answer):
     prompt = RUBRIC.format(question=question, expected=expected, answer=answer)
     schema = {
         "type": "object",
-        "properties": {"score": {"type": "integer", "enum": [0, 1, 2]}},
-        "required": ["score"],
+        "properties": {
+            name: {"type": "integer", "enum": list(range(top + 1))} for name, top in LIMITS.items()
+        },
+        "required": list(LIMITS),
+        "additionalProperties": False,
     }
     body = {
         "model": JUDGE_MODEL,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0,
-        "max_tokens": 50,
+        "max_tokens": 100,
         "response_format": {
             "type": "json_schema",
             "json_schema": {"name": "grade", "schema": schema},
@@ -51,7 +59,8 @@ def judge(question, expected, answer):
         body["reasoning_effort"] = "none"  # Ollama
     response = httpx.post(JUDGE_URL, json=body, timeout=300)
     response.raise_for_status()
-    return json.loads(response.json()["choices"][0]["message"]["content"])["score"] / 2
+    grades = json.loads(response.json()["choices"][0]["message"]["content"])
+    return sum(grades[name] for name in LIMITS) / sum(LIMITS.values())
 
 
 with open("golden.json", encoding="utf-8") as f:
