@@ -1,0 +1,59 @@
+name: Evaluation gate
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+    inputs:
+      min_score:
+        description: "0.2 = normal, 2 = turn retrieval off (the gate must fail)"
+        default: "0.2"
+
+permissions:
+  contents: read
+
+jobs:
+  eval-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MIN_SCORE: ${{ inputs.min_score || '0.2' }}
+      MLFLOW_TRACKING_URI: sqlite:///mlflow.db
+      JUDGE_URL: http://localhost:11434/v1/chat/completions
+      JUDGE_MODEL: qwen3:4b
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Guardrail tests
+        run: python -m pytest -q
+
+      - name: Start the LLM and the churn API
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          docker compose up -d
+          for i in $(seq 120); do
+            curl -fs http://localhost:8001/v1/models && exit 0
+            sleep 5
+          done
+          docker compose logs --tail 50 llm
+          exit 1
+
+      - name: Start the judge (a larger model)
+        run: |
+          docker run -d --name judge -p 11434:11434 ollama/ollama:latest
+          sleep 5
+          docker exec judge ollama pull "$JUDGE_MODEL"
+
+      - name: Evaluate
+        run: python evaluate.py
+
+      - name: Show the report
+        if: always()
+        run: cat report.md >> "$GITHUB_STEP_SUMMARY"

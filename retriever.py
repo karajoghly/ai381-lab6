@@ -1,8 +1,9 @@
+import os
 from pathlib import Path
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 
-MIN_SCORE = 0.2
+MIN_SCORE = float(os.getenv("MIN_SCORE", "0.2"))
 
 chunks = []
 for name in ["kb/en.md", "kb/ar.md"]:

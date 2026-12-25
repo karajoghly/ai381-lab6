@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sys
 
@@ -12,7 +13,7 @@ LLM_URL = "http://localhost:8001/v1/chat/completions"
 PREDICT_URL = "http://localhost:8000/predict"
 MODEL = "Qwen/Qwen3-0.6B"
 
-mlflow.set_tracking_uri("http://localhost:5001")
+mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5001"))
 mlflow.set_experiment("lab6-agent")
 search = mlflow.trace(search, name="retrieval", span_type="RETRIEVER")
 
