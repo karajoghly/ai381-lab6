@@ -17,7 +17,7 @@ services:
       - --dtype
       - bfloat16
       - --max-model-len
-      -  "2048"
+      - "2048"
       - --enforce-eager
       - --enable-auto-tool-choice
       - --tool-call-parser
@@ -26,3 +26,22 @@ services:
       - "536870912"
       - --max-num-seqs
       - "4"
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./monitoring/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./monitoring/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./monitoring/dashboard.json:/var/lib/grafana/dashboards/dashboard.json:ro
