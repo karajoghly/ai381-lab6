@@ -1,0 +1,59 @@
+name: Deploy LLM to Azure
+
+# Not tested: my Azure for Students subscription cannot be renewed.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  id-token: write # OIDC login, no stored Azure password
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      RG: rg-ai381-lab6
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy (2 vCPUs, 4 GiB, scale to zero)
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          az extension add -n containerapp -y
+          ENV_ID=$(az containerapp env list -g "$RG" --query "[0].id" -o tsv)
+          cat > app.yml <<EOF
+          properties:
+            managedEnvironmentId: $ENV_ID
+            configuration:
+              ingress:
+                external: true
+                targetPort: 8000
+              secrets:
+                - name: llm-api-key
+                  value: "$LLM_API_KEY"
+            template:
+              containers:
+                - name: llm
+                  image: vllm/vllm-openai-cpu:v0.36.0-x86_64
+                  resources:
+                    cpu: 2.0
+                    memory: 4Gi
+                  env:
+                    - name: VLLM_API_KEY
+                      secretRef: llm-api-key
+                    - name: OMP_NUM_THREADS
+                      value: "2"
+                    - name: VLLM_CPU_OMP_THREADS_BIND
+                      value: nobind
+                  args: ["Qwen/Qwen3-0.6B", "--dtype", "bfloat16", "--max-model-len", "2048",
+                    "--enforce-eager", "--kv-cache-memory-bytes", "536870912", "--max-num-seqs", "4"]
+              scale:
+                minReplicas: 0
+                maxReplicas: 1
+          EOF
+          az containerapp create -n ai381-llm -g "$RG" --yaml app.yml \
+            --query properties.configuration.ingress.fqdn -o tsv
